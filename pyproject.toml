@@ -1,0 +1,24 @@
+[project]
+name = "friday-wazuh"
+version = "0.1.0"
+description = "Per-IP Wazuh incident response assistant with explainable k-NN matching and safe UFW blocking."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.110,<1.0",
+    "uvicorn[standard]>=0.29,<1.0",
+    "PyYAML>=6.0,<7.0",
+    "argon2-cffi>=23.1,<26.0",
+    "pydantic>=2.6,<3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,39 @@
+# Friday configuration example
+# Copy to config.yaml (or /etc/friday/config.yaml on Linux) and adjust as needed.
+# Environment variables (FRIDAY_*) override values here.
+
+host: "0.0.0.0"
+port: 8443
+
+# Paths
+db_path: "data/friday.db"
+alerts_path: "/var/ossec/logs/alerts/alerts.json"
+rules_path: "rules.yaml"
+datasets_dir: "datasets"
+protected_ips_file: "data/protected_ips.txt"
+wazuh_client_keys_path: "/var/ossec/etc/client.keys"
+
+# TLS (HTTPS on port 8443). Leave empty only for local lab testing.
+tls_cert_path: ""
+tls_key_path: ""
+
+# Cookies & Sessions
+cookie_secure: true
+session_ttl_hours: 12
+login_rate_limit_max: 5
+login_rate_limit_window_seconds: 300
+
+# Live alert tailing
+poll_interval_seconds: 1.0
+enable_live_reader: true
+
+# Firewall helper (root-owned on Linux; leave empty to use dry-run simulation only)
+fw_helper_path: "/usr/local/libexec/friday-fw-helper"
+use_sudo_for_fw_helper: true
+
+# Initial safety defaults (also editable in Admin settings)
+dry_run: true
+kill_switch: false
+auto_block_enabled: true
+max_auto_blocks_per_hour: 10
+admin_ips: []

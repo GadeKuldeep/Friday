@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Root-owned UFW helper for Friday.
+
+Sole sudoers entry allowed for the unprivileged `friday` service user:
+    friday ALL=(root) NOPASSWD: /usr/local/libexec/friday-fw-helper
+
+Security guarantees:
+- Accepts strictly: <block|unblock> <ip>  OR  status
+- Validates IP with Python's ipaddress module (no CIDR, no flags, no shell metacharacters)
+- When running as root, ignores environment path overrides and uses fixed system paths
+- Re-checks loopback, link-local, multicast, unspecified, protected list file,
+  this server's IPs, default gateway, DNS servers, and Wazuh client.keys before blocking
+- Calls `ufw` directly with subprocess.run(..., shell=False)
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+import re
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+_IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
+
+PROTECTED_LIST_PATH = (
+    Path("/var/lib/friday/protected_ips.txt")
+    if _IS_ROOT
+    else Path(os.environ.get("FRIDAY_PROTECTED_LIST", "/var/lib/friday/protected_ips.txt"))
+)
+WAZUH_CLIENT_KEYS = (
+    Path("/var/ossec/etc/client.keys")
+    if _IS_ROOT
+    else Path(os.environ.get("FRIDAY_WAZUH_CLIENT_KEYS", "/var/ossec/etc/client.keys"))
+)
+UFW_BIN = (
+    "/usr/sbin/ufw"
+    if _IS_ROOT
+    else os.environ.get("FRIDAY_UFW_BIN", "/usr/sbin/ufw")
+)
+
+
+def fail(msg: str, code: int = 2) -> int:
+    print(f"ERROR: {msg}", file=sys.stderr)
+    return code
+
+
+def parse_single_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    text = raw.strip()
+    if not text or "/" in text or "%" in text or text.startswith("-"):
+        raise ValueError(f"invalid IP address: {raw!r}")
+    return ipaddress.ip_address(text)
+
+
+def load_protected_entries() -> list[str]:
+    entries = ["127.0.0.0/8", "::1/128"]
+
+    # Protected list managed by Friday
+    if PROTECTED_LIST_PATH.is_file():
+        for line in PROTECTED_LIST_PATH.read_text(encoding="utf-8", errors="ignore").splitlines():
+            clean = line.split("#", 1)[0].strip()
+            if clean:
+                entries.append(clean)
+
+    # DNS servers
+    resolv = Path("/etc/resolv.conf")
+    if resolv.is_file():
+        for line in resolv.read_text(encoding="utf-8", errors="ignore").splitlines():
+            m = re.match(r"^\s*nameserver\s+(\S+)", line)
+            if m:
+                entries.append(m.group(1))
+
+    # Default IPv4 gateway via /proc/net/route
+    route = Path("/proc/net/route")
+    if route.is_file():
+        for line in route.read_text(encoding="utf-8", errors="ignore").splitlines()[1:]:
+            parts = line.split()
+            if len(parts) >= 3 and parts[1] == "00000000" and len(parts[2]) == 8 and parts[2] != "00000000":
+                try:
+                    gw = ".".join(str(int(parts[2][i : i + 2], 16)) for i in (6, 4, 2, 0))
+                    entries.append(gw)
+                except ValueError:
+                    pass
+
+    # Local server IPs
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            entries.append(info[4][0])
+    except OSError:
+        pass
+
+    # Registered Wazuh agents
+    if WAZUH_CLIENT_KEYS.is_file():
+        for line in WAZUH_CLIENT_KEYS.read_text(encoding="utf-8", errors="ignore").splitlines():
+            parts = line.strip().split()
+            if len(parts) >= 3 and parts[2].lower() not in {"any", "0.0.0.0/0"}:
+                entries.append(parts[2])
+
+    return entries
+
+
+def is_protected(addr: ipaddress.IPv4Address | ipaddress.IPv6Address, entries: list[str]) -> tuple[bool, str]:
+    if addr.is_loopback:
+        return True, "loopback"
+    if addr.is_unspecified:
+        return True, "unspecified"
+    if addr.is_multicast:
+        return True, "multicast"
+    if addr.is_link_local:
+        return True, "link-local"
+
+    for entry in entries:
+        try:
+            if "/" in entry:
+                net = ipaddress.ip_network(entry, strict=False)
+                if addr.version == net.version and addr in net:
+                    return True, f"matches protected network {net}"
+            else:
+                other = ipaddress.ip_address(entry)
+                if addr == other:
+                    return True, f"matches protected IP {other}"
+        except ValueError:
+            continue
+    return False, ""
+
+
+def run_ufw(args: list[str]) -> int:
+    proc = subprocess.run(
+        [UFW_BIN, *args],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+        shell=False,
+    )
+    if proc.stdout:
+        print(proc.stdout.strip())
+    if proc.stderr:
+        print(proc.stderr.strip(), file=sys.stderr)
+    return proc.returncode
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) == 1 and args[0] == "status":
+        return run_ufw(["status", "numbered"])
+
+    if len(args) != 2:
+        return fail("usage: friday-fw-helper <block|unblock> <ip>")
+
+    action, raw_ip = args
+    if action not in {"block", "unblock"}:
+        return fail(f"unsupported action: {action!r}")
+
+    try:
+        addr = parse_single_ip(raw_ip)
+    except ValueError as exc:
+        return fail(str(exc))
+
+    normalized = str(addr)
+    if action == "block":
+        protected, reason = is_protected(addr, load_protected_entries())
+        if protected:
+            return fail(f"refused to block protected IP {normalized} ({reason})", code=3)
+        return run_ufw(["insert", "1", "deny", "from", normalized, "to", "any", "comment", "friday-managed"])
+
+    return run_ufw(["delete", "deny", "from", normalized, "to", "any"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

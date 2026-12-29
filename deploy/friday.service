@@ -1,0 +1,29 @@
+[Unit]
+Description=Friday — Per-IP Wazuh Incident Response
+After=network-online.target wazuh-manager.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=friday
+Group=friday
+SupplementaryGroups=wazuh
+WorkingDirectory=/opt/friday
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/friday/.venv/bin/python -m friday --config /etc/friday/config.yaml serve
+Restart=on-failure
+RestartSec=5
+
+# Hardening compatible with the root-owned sudo firewall helper.
+# Note: NoNewPrivileges must stay 'no' and CapabilityBoundingSet must not be cleared,
+# otherwise sudo cannot execute /usr/local/libexec/friday-fw-helper as root.
+# Optional paths are prefixed with '-' so startup does not fail before agents exist.
+NoNewPrivileges=no
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/friday /opt/friday/datasets -/etc/ufw -/var/lib/ufw
+ReadOnlyPaths=/etc/friday -/var/ossec/logs/alerts -/var/ossec/etc/client.keys
+
+[Install]
+WantedBy=multi-user.target

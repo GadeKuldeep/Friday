@@ -1,0 +1,172 @@
+# Friday Behaviour Mapping Rules
+# Maps Wazuh and Snort alert JSON events to normalized behaviour features.
+#
+# Each feature counts matching alerts per source IP over the rolling window
+# (default: 60 minutes) and scales as:
+#     value = min(count / cap, 1.0)
+#
+# An alert may match a feature by any of:
+#   - rule_ids: exact Wazuh rule.id strings
+#   - groups:   any matching entry in rule.groups (case-insensitive)
+#   - patterns: regex patterns searched across rule.description, full_log,
+#               data fields, decoder.name, and location (case-insensitive)
+#
+# Note: Caps, min_count, and matching thresholds below are starting values
+# meant to be tuned on your own datasets/.
+
+window_minutes: 60
+
+matching:
+  k: 3
+  auto_block_threshold: 0.90
+  needs_review_threshold: 0.70
+  min_total_events: 1
+  require_feature_min_counts: true
+  max_auto_blocks_per_hour: 10
+
+features:
+  ping_discovery:
+    label: "Ping / Discovery"
+    description: "ICMP echo requests, host discovery probes, or ping sweeps."
+    cap: 10
+    min_count: 2
+    rule_ids:
+      - "20100"
+      - "20101"
+      - "100101"
+    groups:
+      - "icmp"
+      - "discovery"
+      - "host_discovery"
+    patterns:
+      - "\\bicmp\\b.*\\b(echo|ping|sweep|flood)\\b"
+      - "\\boversized\\s+icmp\\b"
+      - "\\bping\\b.*\\b(probe|scan|sweep|flood|request)\\b"
+      - "\\bnmap\\b.*-sn\\b"
+      - "\\bsnort\\b.*\\bicmp\\b"
+
+  port_scan:
+    label: "Port Scan"
+    description: "TCP/UDP port scanning, service probing, or Snort scan alerts."
+    cap: 15
+    min_count: 2
+    rule_ids:
+      - "20102"
+      - "20103"
+      - "100102"
+    groups:
+      - "port_scan"
+      - "portscan"
+      - "recon"
+      - "scan"
+    patterns:
+      - "\\bport[ _-]?scan\\b"
+      - "\\btcp\\s+(null|fin|xmas|ack|syn)\\s+scan\\b"
+      - "\\bnmap\\b"
+      - "\\bmasscan\\b"
+      - "\\bsnort\\b.*\\bscan\\b"
+      - "\\bmultiple\\s+ports\\b"
+      - "\\bconnection\\s+refused\\s+probe\\b"
+
+  ssh_failed_login:
+    label: "SSH Failed Login"
+    description: "Failed SSH password/key authentication or SSH brute force attempts."
+    cap: 10
+    min_count: 2
+    rule_ids:
+      - "5710"
+      - "5712"
+      - "5716"
+      - "5720"
+      - "5760"
+      - "5763"
+    groups:
+      - "authentication_failed"
+      - "sshd"
+      - "ssh_brute"
+      - "invalid_login"
+    patterns:
+      - "\\bsshd\\b.*(failed password|invalid user|authentication failure|brute)"
+      - "\\bssh\\b.*(failed|brute|invalid user)"
+
+  sql_injection:
+    label: "SQL Injection"
+    description: "Suspicious SQL syntax, UNION SELECT, tautologies, or SQLi signatures."
+    cap: 5
+    min_count: 1
+    rule_ids:
+      - "31103"
+      - "31104"
+      - "31105"
+      - "31106"
+      - "31166"
+      - "31170"
+    groups:
+      - "sql_injection"
+      - "sqli"
+    patterns:
+      - "\\bsql\\s*injection\\b"
+      - "\\bsqli\\b"
+      - "\\bunion\\s+select\\b"
+      - "\\bor\\s+1\\s*=\\s*1\\b"
+      - "\\bsqlmap\\b"
+      - "\\bdrop\\s+table\\b"
+
+  dir_enum:
+    label: "Directory Enumeration"
+    description: "Web path brute forcing, scanner user-agents, or repeated 404 probing."
+    cap: 20
+    min_count: 3
+    rule_ids:
+      - "31101"
+      - "31151"
+      - "31161"
+      - "31162"
+      - "31163"
+    groups:
+      - "web_scan"
+      - "dir_enum"
+      - "directory_enumeration"
+    patterns:
+      - "\\b(gobuster|dirb|dirbuster|feroxbuster|ffuf|nikto|wfuzz)\\b"
+      - "\\bdirectory\\s+(enum|enumeration|brute|traversal)\\b"
+      - "\\bmultiple\\s+web\\s+server\\s+40[034]\\b"
+      - "/(\\.env|\\.git|wp-admin|phpmyadmin|admin/config)"
+
+  web_login_attempts:
+    label: "Web Login Attempts"
+    description: "Repeated HTTP/web login failures, credential stuffing, or auth probing."
+    cap: 12
+    min_count: 2
+    rule_ids:
+      - "31153"
+      - "31154"
+      - "31509"
+      - "31510"
+      - "31530"
+    groups:
+      - "web_auth_failed"
+      - "web_login"
+      - "credential_stuffing"
+    patterns:
+      - "\\b(wp-login\\.php|/login|/signin|/auth/login|/admin/login)\\b"
+      - "\\bweb\\b.*(login|auth).*(fail|attempt|brute|invalid)"
+      - "\\bhttp\\b.*(401|unauthorized|brute\\s*force)"
+
+  syn_flood:
+    label: "SYN Flood"
+    description: "High-rate TCP SYN packets or SYN flood signatures from a source IP."
+    cap: 20
+    min_count: 3
+    rule_ids:
+      - "100107"
+      - "20107"
+    groups:
+      - "syn_flood"
+      - "dos"
+      - "ddos"
+    patterns:
+      - "\\bsyn[ _-]?flood\\b"
+      - "\\btcp\\s+syn\\b.*(flood|burst|excessive|rate)"
+      - "\\bhping3\\b"
+      - "\\bsnort\\b.*\\bsyn\\b.*\\b(flood|dos)\\b"

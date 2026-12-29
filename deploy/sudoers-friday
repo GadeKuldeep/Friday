@@ -1,0 +1,3 @@
+# Sole sudoers entry for Friday's unprivileged service user.
+# Allows invoking ONLY the root-owned firewall helper.
+friday ALL=(root) NOPASSWD: /usr/local/libexec/friday-fw-helper
