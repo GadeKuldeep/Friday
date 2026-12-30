@@ -733,6 +733,12 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         return {"items": service.list_audit_log(limit=limit)}
 
+    @app.get("/api/admin/benchmark")
+    def admin_benchmark(_session: AuthenticatedSession = Depends(require_admin)) -> dict[str, Any]:
+        from friday.benchmark import benchmark_database
+
+        return benchmark_database(db, rules, service.get_settings())
+
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(_request: Request, exc: Exception):
         if isinstance(exc, HTTPException):

@@ -11,6 +11,7 @@ import uvicorn
 
 from friday.app import create_app
 from friday.auth import AuthManager
+from friday.benchmark import benchmark_database, format_benchmark_report
 from friday.config import AppConfig
 from friday.db import Database
 from friday.firewall import FirewallController
@@ -112,6 +113,43 @@ def cmd_import_dataset(args: argparse.Namespace) -> int:
         db.close()
 
 
+def cmd_benchmark(args: argparse.Namespace) -> int:
+    import json
+
+    cfg = AppConfig.load(args.config)
+    db_path = Path(args.db) if args.db else cfg.db_path
+    if not db_path.is_file():
+        print(
+            f"ERROR: Database not found at {db_path}. Train Friday first or pass --db PATH.",
+            file=sys.stderr,
+        )
+        return 1
+    db = Database(db_path)
+    rules = load_rules(cfg.rules_path)
+    try:
+        settings = {
+            "k": db.get_setting("k", rules.matching.k),
+            "auto_block_threshold": db.get_setting(
+                "auto_block_threshold", rules.matching.auto_block_threshold
+            ),
+            "needs_review_threshold": db.get_setting(
+                "needs_review_threshold", rules.matching.needs_review_threshold
+            ),
+            "min_total_events": db.get_setting("min_total_events", rules.matching.min_total_events),
+            "require_feature_min_counts": db.get_setting(
+                "require_feature_min_counts", rules.matching.require_feature_min_counts
+            ),
+        }
+        report = benchmark_database(db, rules, settings)
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            print(format_benchmark_report(report))
+        return 0
+    finally:
+        db.close()
+
+
 def cmd_poll_once(args: argparse.Namespace) -> int:
     cfg = AppConfig.load(args.config)
     db = Database(cfg.db_path)
@@ -168,6 +206,14 @@ def main(argv: list[str] | None = None) -> int:
 
     p_poll = sub.add_parser("poll-once", help="Run a single poll cycle on alerts.json")
     p_poll.set_defaults(func=cmd_poll_once)
+
+    p_bench = sub.add_parser(
+        "benchmark",
+        help="Compute confusion matrix and k-NN benchmark from trained decisions in SQLite",
+    )
+    p_bench.add_argument("--db", default=None, help="Path to friday.db (defaults to config db_path)")
+    p_bench.add_argument("--json", action="store_true", help="Output JSON instead of text table")
+    p_bench.set_defaults(func=cmd_benchmark)
 
     args = parser.parse_args(argv)
     return int(args.func(args))
